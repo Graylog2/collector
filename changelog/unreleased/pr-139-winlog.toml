@@ -1,0 +1,4 @@
+type = "f"
+message = "Fix the Windows Event Log receiver passing memory to the Windows API that the garbage collector could free during the call."
+
+pulls = ["139"]
