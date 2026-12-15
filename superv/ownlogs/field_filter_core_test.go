@@ -125,3 +125,34 @@ func TestFieldFilterCore_InlineFields_NotFiltered(t *testing.T) {
 	require.Equal(t, 1, logs.Len())
 	assert.Equal(t, "inline", logs.All()[0].ContextMap()["resource"])
 }
+
+func TestFieldFilterCore_DropsMatchingMessages(t *testing.T) {
+	inner, logs := observer.New(zapcore.InfoLevel)
+	logger := zap.New(&FieldFilterCore{
+		Core:         inner,
+		DropMessages: []string{"drop me"},
+	})
+
+	logger.Error("drop me")
+	logger.Error("drop me too")
+	logger.Info("keep me")
+
+	require.Equal(t, 2, logs.Len())
+	assert.Equal(t, "drop me too", logs.All()[0].Message)
+	assert.Equal(t, "keep me", logs.All()[1].Message)
+}
+
+func TestFieldFilterCore_ChainedWith_KeepsDropMessages(t *testing.T) {
+	inner, logs := observer.New(zapcore.InfoLevel)
+	logger := zap.New(&FieldFilterCore{
+		Core:         inner,
+		DropMessages: []string{"drop me"},
+	})
+
+	child := logger.With(zap.String("a", "1"))
+	child.Error("drop me")
+	child.Info("keep me")
+
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, "keep me", logs.All()[0].Message)
+}

@@ -72,20 +72,36 @@ func customizeSettings(params *otelcol.CollectorSettings) {
 
 	ownLogsShutdown = shutdown
 	ownLogsCore = core
-	// The OTel Collector's service layer attaches its own telemetry resource
-	// (service.name, service.instance.id, etc.) as a zap field named "resource"
-	// on component loggers. The otelzap bridge converts that field into an OTLP
-	// log record attribute, which is redundant with the top-level OTLP resource
-	// we set via BuildResource and confusing because the two carry different
-	// values. Strip it before it reaches the bridge.
-	params.LoggingOptions = append(params.LoggingOptions,
-		zap.WrapCore(func(original zapcore.Core) zapcore.Core {
-			return zapcore.NewTee(original, &ownlogs.FieldFilterCore{
-				Core:       core,
-				DropFields: []string{"resource"},
-			})
-		}),
-	)
+	params.LoggingOptions = append(params.LoggingOptions, teeOwnLogs(core))
+}
+
+// otelInternalTelemetryErrorMessage is the message the collector's service
+// logs for every error reported through otel.Handle (see
+// go.opentelemetry.io/collector/service/telemetry/otelconftelemetry/logger.go).
+const otelInternalTelemetryErrorMessage = "OpenTelemetry internal telemetry error"
+
+// teeOwnLogs returns a zap option that tees the collector logger into the
+// own-logs core.
+func teeOwnLogs(core zapcore.Core) zap.Option {
+	return zap.WrapCore(func(original zapcore.Core) zapcore.Core {
+		return zapcore.NewTee(original, &ownlogs.FieldFilterCore{
+			Core: core,
+			// The OTel Collector's service layer attaches its own telemetry
+			// resource (service.name, service.instance.id, etc.) as a zap
+			// field named "resource" on component loggers. The otelzap bridge
+			// converts that field into an OTLP log record attribute, which is
+			// redundant with the top-level OTLP resource we set via
+			// BuildResource and confusing because the two carry different
+			// values. Strip it before it reaches the bridge.
+			DropFields: []string{"resource"},
+			// The collector routes otel.Handle errors through this logger.
+			// The own-logs BatchProcessor reports its failed exports via
+			// otel.Handle, so exporting these entries would queue a new
+			// record for every failed export: an endless feedback loop while
+			// the endpoint rejects logs. They stay on the original core.
+			DropMessages: []string{otelInternalTelemetryErrorMessage},
+		})
+	})
 }
 
 // noopFatalHook lets us emit a Fatal-level entry without zap terminating the

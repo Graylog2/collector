@@ -24,9 +24,12 @@ import "go.uber.org/zap/zapcore"
 // FieldFilterCore wraps a zapcore.Core and drops fields with specific keys
 // before forwarding them. This prevents the OTel Collector's internal
 // telemetry "resource" field from leaking into log record attributes.
+//
+// It also drops whole entries whose message is listed in DropMessages.
 type FieldFilterCore struct {
 	zapcore.Core
-	DropFields []string
+	DropFields   []string
+	DropMessages []string
 }
 
 func (c *FieldFilterCore) With(fields []zapcore.Field) zapcore.Core {
@@ -37,13 +40,14 @@ func (c *FieldFilterCore) With(fields []zapcore.Field) zapcore.Core {
 		}
 	}
 	return &FieldFilterCore{
-		Core:       c.Core.With(filtered),
-		DropFields: c.DropFields,
+		Core:         c.Core.With(filtered),
+		DropFields:   c.DropFields,
+		DropMessages: c.DropMessages,
 	}
 }
 
 func (c *FieldFilterCore) Check(entry zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore.CheckedEntry {
-	if c.Enabled(entry.Level) {
+	if c.Enabled(entry.Level) && !slices.Contains(c.DropMessages, entry.Message) {
 		return ce.AddCore(entry, c)
 	}
 	return ce
