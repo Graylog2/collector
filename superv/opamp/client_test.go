@@ -343,10 +343,12 @@ func TestCallbacks_NilHandlers(t *testing.T) {
 		typesCallbacks.OnError(ctx, &protobufs.ServerErrorResponse{})
 	})
 
-	// This one should panic because we don't want to use it. It's unused in the opamp-go client.
-	assert.Panics(t, func() {
-		typesCallbacks.SaveRemoteConfigStatus(ctx, &protobufs.RemoteConfigStatus{})
-	})
+	// We don't use SaveRemoteConfigStatus; opamp-go's SetDefaults fills in a
+	// no-op. Check the field instead of calling the nil func: that call is a
+	// hardware fault, and on Windows the exception frame can land below the
+	// bottom of a small goroutine stack, which crashes the test binary
+	// ("exception dispatched below goroutine stack bottom").
+	assert.Nil(t, typesCallbacks.SaveRemoteConfigStatus)
 
 	err := typesCallbacks.OnOpampConnectionSettings(ctx, &protobufs.OpAMPConnectionSettings{})
 	require.NoError(t, err)
