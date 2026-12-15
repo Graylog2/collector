@@ -34,6 +34,7 @@ require (
 	go.opentelemetry.io/collector/receiver/nopreceiver v0.167.0
 	go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0
 	go.opentelemetry.io/collector/service v0.167.0
+	go.opentelemetry.io/otel v1.48.0
 	go.uber.org/zap v1.28.0
 	golang.org/x/sys v0.50.0
 )
@@ -217,7 +218,6 @@ require (
 	go.opentelemetry.io/contrib/propagators/b3 v1.48.0 // indirect
 	go.opentelemetry.io/contrib/propagators/jaeger v1.48.0 // indirect
 	go.opentelemetry.io/contrib/propagators/ot v1.48.0 // indirect
-	go.opentelemetry.io/otel v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc v0.24.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.24.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.48.0 // indirect

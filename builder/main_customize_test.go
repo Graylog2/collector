@@ -21,11 +21,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"go.opentelemetry.io/collector/otelcol"
+	"go.opentelemetry.io/collector/service/telemetry"
+	"go.opentelemetry.io/collector/service/telemetry/otelconftelemetry"
+	"go.opentelemetry.io/otel"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -192,5 +197,87 @@ func TestCustomizeCommand_FlushesOwnLogsForSubcommands(t *testing.T) {
 	}
 	if _, ok := rec.ctx.Deadline(); !ok {
 		t.Error("flush context must have a bounded deadline")
+	}
+}
+
+// The collector service routes errors reported through otel.Handle into its
+// logger. The own-logs BatchProcessor reports failed exports that way, so
+// those entries must not be teed into own-logs, or every failed export queues
+// a new record to export: an endless loop while the endpoint rejects logs.
+func TestTeeOwnLogsDropsInternalTelemetryErrors(t *testing.T) {
+	origCore, origLogs := observer.New(zapcore.DebugLevel)
+	ownCore, ownLogs := observer.New(zapcore.DebugLevel)
+	logger := zap.New(origCore, teeOwnLogs(ownCore))
+
+	logger.Error(otelInternalTelemetryErrorMessage, zap.Error(errors.New("export failed")))
+	logger.Info("other message")
+
+	if got := len(origLogs.All()); got != 2 {
+		t.Fatalf("original core got %d entries, want 2", got)
+	}
+	own := ownLogs.All()
+	if len(own) != 1 || own[0].Message != "other message" {
+		t.Fatalf("own-logs core got %v, want only %q", own, "other message")
+	}
+}
+
+func TestTeeOwnLogsDropsResourceField(t *testing.T) {
+	origCore, origLogs := observer.New(zapcore.DebugLevel)
+	ownCore, ownLogs := observer.New(zapcore.DebugLevel)
+	logger := zap.New(origCore, teeOwnLogs(ownCore)).With(zap.String("resource", "r"))
+
+	logger.Info("msg")
+
+	if _, ok := origLogs.All()[0].ContextMap()["resource"]; !ok {
+		t.Error("original core lost the resource field")
+	}
+	if _, ok := ownLogs.All()[0].ContextMap()["resource"]; ok {
+		t.Error("own-logs core got the resource field")
+	}
+}
+
+// Guards the message filter against an upstream rename: builds the service
+// logger the way the collector does and reports an error through otel.Handle.
+func TestOtelInternalTelemetryErrorMessageMatchesUpstream(t *testing.T) {
+	// CreateLogger replaces the global otel error handler. Restoring the
+	// previous one is not possible (it is the global delegate itself), so
+	// fall back to logging to stderr, like the otel default.
+	t.Cleanup(func() {
+		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { log.Print(err) }))
+	})
+
+	origCore, origLogs := observer.New(zapcore.DebugLevel)
+	ownCore, ownLogs := observer.New(zapcore.DebugLevel)
+
+	factory := otelconftelemetry.NewFactory()
+	cfg := factory.CreateDefaultConfig()
+	res, schemaURL, err := factory.CreateResource(t.Context(), telemetry.Settings{}, cfg)
+	if err != nil {
+		t.Fatalf("CreateResource: %v", err)
+	}
+	set := telemetry.LoggerSettings{
+		Settings: telemetry.Settings{Resource: &res, SchemaURL: schemaURL},
+		BuildZapLogger: func(_ zap.Config, opts ...zap.Option) (*zap.Logger, error) {
+			return zap.New(origCore, append(opts, teeOwnLogs(ownCore))...), nil
+		},
+	}
+	_, shutdown, err := factory.CreateLogger(t.Context(), set, cfg)
+	if err != nil {
+		t.Fatalf("CreateLogger: %v", err)
+	}
+	t.Cleanup(func() { _ = shutdown(context.Background()) })
+
+	otel.Handle(errors.New("export failed"))
+
+	orig := origLogs.All()
+	if len(orig) != 1 {
+		t.Fatalf("original core got %d entries, want 1", len(orig))
+	}
+	if orig[0].Message != otelInternalTelemetryErrorMessage {
+		t.Fatalf("upstream message is %q, want %q: update otelInternalTelemetryErrorMessage",
+			orig[0].Message, otelInternalTelemetryErrorMessage)
+	}
+	if got := ownLogs.Len(); got != 0 {
+		t.Fatalf("own-logs core got %d entries, want 0", got)
 	}
 }
