@@ -1,0 +1,4 @@
+type = "c"
+message = "Update OpenTelemetry Collector to v0.167.0."
+
+pulls = ["139"]
