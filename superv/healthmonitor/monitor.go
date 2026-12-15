@@ -110,7 +110,7 @@ type Monitor struct {
 
 	mu       sync.RWMutex
 	last     *HealthStatus
-	lastSent *HealthStatus // last status emitted to channel
+	lastSent *HealthStatus // last status emitted (or being emitted) to the channel
 }
 
 // DefaultInterval is the default health check polling interval, used when
@@ -202,6 +202,21 @@ func (m *Monitor) setLastSent(status *HealthStatus) {
 func (m *Monitor) StartPolling(ctx context.Context) <-chan *HealthStatus {
 	ch := make(chan *HealthStatus)
 
+	// send records status as the last sent status and delivers it to ch.
+	// It returns false if ctx is cancelled first. The status is recorded
+	// before the send because the receiver may call LastSent as soon as the
+	// send completes.
+	send := func(status *HealthStatus) bool {
+		m.setLastSent(status)
+		select {
+		case ch <- status:
+			return true
+		case <-ctx.Done():
+			m.logger.Debug("Context cancelled")
+			return false
+		}
+	}
+
 	go func() {
 		defer close(ch)
 
@@ -225,11 +240,7 @@ func (m *Monitor) StartPolling(ctx context.Context) <-chan *HealthStatus {
 			m.logger.Debug("Initial health check failed", zap.Error(err))
 		}
 		// Always send initial status
-		select {
-		case ch <- status:
-			m.setLastSent(status)
-		case <-ctx.Done():
-			m.logger.Debug("Context cancelled")
+		if !send(status) {
 			return
 		}
 
@@ -246,14 +257,8 @@ func (m *Monitor) StartPolling(ctx context.Context) <-chan *HealthStatus {
 					m.logger.Debug("Health check failed", zap.Error(err))
 				}
 				// Only send if status changed
-				if !status.Equal(m.LastSent()) {
-					select {
-					case ch <- status:
-						m.setLastSent(status)
-					case <-ctx.Done():
-						m.logger.Debug("Context cancelled")
-						return
-					}
+				if !status.Equal(m.LastSent()) && !send(status) {
+					return
 				}
 			}
 		}
